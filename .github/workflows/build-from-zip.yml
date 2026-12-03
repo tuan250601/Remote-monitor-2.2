@@ -1,0 +1,71 @@
+name: Build RemoteMonitor APK from ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "RemoteMonitor-Android-Server-Agent.zip"
+      - "build-from-zip.yml"
+      - ".github/workflows/build-from-zip.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find and extract source ZIP
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="RemoteMonitor-Android-Server-Agent.zip"
+
+          if [[ ! -f "$ZIP_FILE" ]]; then
+            echo "::error::Không tìm thấy $ZIP_FILE ở thư mục gốc repository."
+            echo "Hãy upload nguyên file ZIP với đúng tên: $ZIP_FILE"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/remotemonitor-source"
+          unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/remotemonitor-source"
+
+          PROJECT_DIR="$(find "$RUNNER_TEMP/remotemonitor-source" -type f -name settings.gradle.kts -printf '%h\n' | head -n 1)"
+          if [[ -z "$PROJECT_DIR" ]]; then
+            echo "::error::ZIP không chứa settings.gradle.kts. Kiểm tra lại cấu trúc source."
+            exit 1
+          fi
+          if [[ ! -f "$PROJECT_DIR/build.gradle.kts" || ! -f "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "::error::Không tìm thấy build.gradle.kts hoặc app/build.gradle.kts trong dự án."
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Source project: $PROJECT_DIR"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RemoteMonitor-APK
+          path: ${{ steps.source.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
